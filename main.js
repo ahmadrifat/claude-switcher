@@ -589,7 +589,7 @@ function setupIpc() {
   ipcMain.handle('app:about', () => ({ version: app.getVersion(), packaged: app.isPackaged, repo: `https://github.com/${updater.REPO}`, releases: updater.RELEASES, update: updateState }));
   ipcMain.handle('update:check', () => checkUpdate());
   ipcMain.handle('update:install', () => installUpdate());
-  ipcMain.handle('openExternal', (_e, url) => { if (/^https:\/\/github\.com\//.test(url)) shell.openExternal(url); });
+  ipcMain.handle('openExternal', (_e, url) => { if (/^https:\/\/github\.com\//.test(url) || url === 'mailto:rifatahmadabdullah@gmail.com') shell.openExternal(url); });
   ipcMain.handle('startup:get', () => startupInfo());
   ipcMain.handle('startup:set', (_e, on) => { app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] }); return startupInfo(); });
   ipcMain.handle('openPath', (_e, p) => shell.openPath(p));

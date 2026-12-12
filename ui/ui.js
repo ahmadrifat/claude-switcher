@@ -170,6 +170,7 @@ function renderAbout() {
   document.querySelector('nav [data-view="settings"]').textContent = `Settings${u && u.newer ? ' ●' : ''}`;
 }
 $('#ab-repo').onclick = async () => { const a = await sw.call('app:about'); sw.call('openExternal', a.repo); };
+for (const b of document.querySelectorAll('.author [data-href]')) b.onclick = () => sw.call('openExternal', b.dataset.href);
 $('#up-check').onclick = async () => { $('#up-status').textContent = 'Checking…'; await sw.call('update:check'); };
 $('#up-install').onclick = async () => fail(await sw.call('update:install'));
 
