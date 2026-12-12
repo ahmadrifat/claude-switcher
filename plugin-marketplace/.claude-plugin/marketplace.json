@@ -1,0 +1,11 @@
+{
+  "name": "claude-switcher",
+  "owner": { "name": "Claude Switcher" },
+  "plugins": [
+    {
+      "name": "account-handoff",
+      "source": "./account-handoff",
+      "description": "Wraps up a session and writes HANDOFF.md when Claude Switcher says its account is near the usage limit, and points the next account at the handoff."
+    }
+  ]
+}

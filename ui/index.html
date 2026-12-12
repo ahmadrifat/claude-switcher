@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>Claude Switcher</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<header>
+  <div class="brand"><span class="mark">✳</span> Claude Switcher</div>
+  <nav>
+    <button data-view="accounts" class="on">Accounts</button>
+    <button data-view="tasks">Tasks</button>
+    <button data-view="settings">Settings</button>
+  </nav>
+  <button id="refresh" class="ghost" title="Refresh usage">↻ Refresh</button>
+</header>
+
+<main>
+  <section id="view-accounts" class="view on">
+    <div id="best" class="banner"></div>
+    <div id="accounts" class="cards"></div>
+    <button id="add" class="primary">+ Add account</button>
+  </section>
+
+  <section id="view-tasks" class="view">
+    <form id="newtask" class="panel">
+      <h2>New overnight task</h2>
+      <p class="hint">Runs Claude Code headless on the best account. Near a limit, the session writes <code>HANDOFF.md</code> and the same session continues on the next account.</p>
+      <label>Folder <span class="row"><input id="t-cwd" required placeholder="D:\path\to\project"><button type="button" id="t-pick">Browse…</button></span></label>
+      <label>What should Claude do?<textarea id="t-prompt" rows="5" required placeholder="Describe the whole job, including how to check it is done."></textarea></label>
+      <div class="grid">
+        <label>Permissions<select id="t-mode"><option value="auto">Auto</option><option value="acceptEdits">Accept edits</option><option value="bypassPermissions">Bypass permissions</option><option value="plan">Plan only</option></select></label>
+        <label>Model<select id="t-model"><option value="">Default</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option></select></label>
+        <label>Max hours<input id="t-hours" type="number" min="1" max="48" value="10"></label>
+        <label>Resume session id<input id="t-session" placeholder="optional"></label>
+      </div>
+      <p class="mode-note" id="t-mode-info"></p>
+      <label class="check"><input id="t-branch" type="checkbox"> Work on a new git branch and commit a checkpoint at each switch</label>
+      <button class="primary" type="submit">Start task</button>
+    </form>
+    <div id="tasks"></div>
+  </section>
+
+  <section id="view-settings" class="view">
+    <div class="panel">
+      <h2>When to hand off</h2>
+      <div class="grid">
+        <label>Wrap up at (%)<input id="s-wrapAt" type="number" min="50" max="99"></label>
+        <label>…or when this many minutes are left<input id="s-wrapMinutesLeft" type="number" min="0" max="120"></label>
+        <label>Skip accounts above (%)<input id="s-excludeAt" type="number" min="50" max="99"></label>
+        <label>Check usage every (min)<input id="s-pollMin" type="number" min="1" max="30"></label>
+      </div>
+      <label class="check"><input id="s-autoContinue" type="checkbox"> When a desktop or terminal session hands off, continue it on the best account in the background</label>
+      <label class="check"><input id="s-autoOpenDesktop" type="checkbox"> …and open the desktop app as that account</label>
+      <label class="check"><input id="s-keepAwake" type="checkbox"> Keep the PC awake while a task runs</label>
+      <label class="with-info">Default permissions for continued sessions
+        <span class="field-info"><select id="s-defaultMode"><option value="auto">Auto</option><option value="acceptEdits">Accept edits</option><option value="bypassPermissions">Bypass permissions</option></select><span class="info" id="s-defaultMode-info"></span></span>
+      </label>
+    </div>
+    <div class="panel">
+      <h2>Desktop app and terminal sessions</h2>
+      <p class="hint">Switcher tasks always get the wrap-up hooks. For sessions you run yourself in the desktop app or a terminal, install the <b>account-handoff</b> plugin into your Claude Code (<code>~/.claude</code>).</p>
+      <div id="plugin"></div>
+      <pre id="plugin-out" class="out" hidden></pre>
+    </div>
+    <div class="panel">
+      <h2>App</h2>
+      <p class="hint">Where the switcher keeps its data: accounts, their Claude Code sign-ins, desktop profiles, tasks and reports.</p>
+      <div class="row"><code id="data-dir"></code><span class="spacer"></span><button class="small" id="data-open">Open folder</button><button class="small" id="data-move">Change…</button></div>
+      <p class="hint" id="data-note"></p>
+      <label class="check" id="startup-row"><input id="startup" type="checkbox"> Start Claude Switcher with Windows (in the tray)</label>
+    </div>
+  </section>
+</main>
+<script src="ui.js"></script>
+</body>
+</html>

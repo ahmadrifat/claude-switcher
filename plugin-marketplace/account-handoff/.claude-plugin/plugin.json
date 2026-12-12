@@ -1,0 +1,5 @@
+{
+  "name": "account-handoff",
+  "version": "0.5.0",
+  "description": "Account handoff for Claude Switcher: wrap up near the usage limit, write HANDOFF.md, and resume from it on the next account."
+}

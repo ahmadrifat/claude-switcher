@@ -1,0 +1,60 @@
+{
+  "name": "claude-switcher",
+  "productName": "Claude Switcher",
+  "version": "0.1.0",
+  "description": "Tray app that keeps several Claude accounts signed in and moves Claude Code work to the account with the most usage left.",
+  "author": "Ahmad Abdullah Rifat",
+  "license": "MIT",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/picker.test.js test/runner.test.js test/desktop.test.js test/datadir.test.js",
+    "pack": "electron-builder --win --dir",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "io.github.claude-switcher",
+    "productName": "Claude Switcher",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**",
+      "ui/**",
+      "assets/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "plugin-marketplace",
+        "to": "plugin-marketplace"
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Claude Switcher",
+      "uninstallDisplayName": "Claude Switcher",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Claude-Switcher-Setup-${version}.exe"
+    }
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
+  }
+}
