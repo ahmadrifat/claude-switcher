@@ -12,6 +12,7 @@
   <nav>
     <button data-view="accounts" class="on">Accounts</button>
     <button data-view="tasks">Tasks</button>
+    <button data-view="projects">Projects</button>
     <button data-view="settings">Settings</button>
   </nav>
   <button id="refresh" class="ghost" title="Refresh usage">↻ Refresh</button>
@@ -43,6 +44,14 @@
     <div id="tasks"></div>
   </section>
 
+  <section id="view-projects" class="view">
+    <div class="view-head">
+      <div><h2>Projects</h2><p class="hint">Every folder Claude Code has worked in on this PC, with its conversations. <b>Copy</b> packs a project and its conversations to carry to another PC; <b>Add project</b> unpacks one here.</p></div>
+      <button class="primary" id="p-add">+ Add project</button>
+    </div>
+    <div id="projects"></div>
+  </section>
+
   <section id="view-settings" class="view">
     <div class="panel">
       <h2>When to hand off</h2>
@@ -66,11 +75,23 @@
       <pre id="plugin-out" class="out" hidden></pre>
     </div>
     <div class="panel">
-      <h2>App</h2>
-      <p class="hint">Where the switcher keeps its data: accounts, their Claude Code sign-ins, desktop profiles, tasks and reports.</p>
+      <h2>Switcher data</h2>
+      <p class="hint">Where the switcher keeps accounts, their Claude Code sign-ins, desktop profiles, tasks and reports.</p>
       <div class="row"><code id="data-dir"></code><span class="spacer"></span><button class="small" id="data-open">Open folder</button><button class="small" id="data-move">Change…</button></div>
-      <p class="hint" id="data-note"></p>
+      <p class="hint note"><span id="data-note"></span> <button class="link" id="data-default" hidden>Move to default location</button></p>
       <label class="check" id="startup-row"><input id="startup" type="checkbox"> Start Claude Switcher with Windows (in the tray)</label>
+    </div>
+    <div class="panel">
+      <h2>Claude project data</h2>
+      <p class="hint">Where Claude keeps conversations, history, plugins and settings, for Claude Code and the desktop app's Code tab. Moving it leaves a link at the usual place, so everything keeps working. Close Claude while it moves.</p>
+      <div class="row"><code id="ch-dir"></code><span class="spacer"></span><button class="small" id="ch-open">Open folder</button><button class="small" id="ch-move">Change…</button></div>
+      <p class="hint note"><span id="ch-note"></span> <button class="link" id="ch-default" hidden>Move to default location</button></p>
+      <p class="hint note" id="ch-old" hidden><span id="ch-old-text"></span> <button class="link danger" id="ch-old-delete">Delete old copy</button></p>
+    </div>
+    <div class="panel">
+      <h2>About</h2>
+      <p class="hint">Claude Switcher <b id="ab-version"></b> · MIT licence · <button class="link" id="ab-repo">GitHub</button><br>An independent tool, not affiliated with Anthropic.</p>
+      <div class="row"><button class="small" id="up-check">Check for update</button><span class="info" id="up-status"></span><span class="spacer"></span><button class="small primary" id="up-install" hidden></button></div>
     </div>
   </section>
 </main>

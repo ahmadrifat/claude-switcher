@@ -18,7 +18,7 @@ function when(ms) {
   const txt = m < 60 ? `${m} min` : m < 48 * 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.round(m / 1440)} days`;
   return d >= 0 ? `resets in ${txt}` : `reset ${txt} ago`;
 }
-function ago(ms) { if (!ms) return 'never'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; }
+function ago(ms) { if (!ms) return 'never'; const m = Math.round((Date.now() - ms) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; }
 function meter(name, v, reset) {
   const p = typeof v === 'number' ? v : null;
   const cls = p == null ? '' : p >= 90 ? 'hi' : p >= 70 ? 'mid' : '';
@@ -120,30 +120,108 @@ function renderSettings() {
 }
 
 // App panel: data folder and start with Windows (read once, then on change).
+const fail = r => { if (r && !r.ok && r.reason) alert(r.reason); return r; };
+
+// Settings › Switcher data (read on demand: it only changes on a restart).
 async function renderApp() {
   const d = await sw.call('data:info');
   $('#data-dir').textContent = d.dir;
   $('#data-move').disabled = d.source === 'env';
   $('#data-note').textContent = d.source === 'env' ? 'Set by the CLAUDE_SWITCHER_HOME environment variable.'
-    : d.source === 'pointer' ? `Chosen in Settings (remembered in ${d.pointer}).` : 'The default location.';
+    : d.source === 'pointer' ? 'Chosen in Settings.' : 'The default location.';
+  $('#data-default').hidden = d.source !== 'pointer';
   const st = await sw.call('startup:get');
   $('#startup-row').hidden = !st.supported;
   $('#startup').checked = !!st.on;
 }
 $('#data-open').onclick = () => sw.call('data:open');
-$('#data-move').onclick = async () => { const r = await sw.call('data:move'); if (r && !r.ok && r.reason) alert(r.reason); };
+$('#data-move').onclick = async () => fail(await sw.call('data:move', false));
+$('#data-default').onclick = async () => fail(await sw.call('data:move', true));
 $('#startup').onchange = async e => { await sw.call('startup:set', e.target.checked); renderApp(); };
 renderApp();
 
+// Settings › Claude project data and About (from the pushed state).
+function renderClaudeHome() {
+  const c = S.claudeHome; if (!c) return;
+  $('#ch-dir').textContent = c.real;
+  $('#ch-note').textContent = c.busy ? c.busy : c.moved ? `Moved here; ${c.path} links to it.` : 'The default location.';
+  $('#ch-default').hidden = !c.moved || !!c.busy;
+  $('#ch-move').disabled = $('#ch-open').disabled = !!c.busy;
+  $('#ch-old').hidden = !c.old || !!c.busy;
+  $('#ch-old-text').textContent = c.old ? `The old copy is still at ${c.old}.` : '';
+}
+$('#ch-open').onclick = () => sw.call('claudeHome:open');
+$('#ch-move').onclick = async () => fail(await sw.call('claudeHome:move', false));
+$('#ch-default').onclick = async () => fail(await sw.call('claudeHome:move', true));
+$('#ch-old-delete').onclick = async () => fail(await sw.call('claudeHome:deleteOld'));
+
+function renderAbout() {
+  $('#ab-version').textContent = S.version || '';
+  const u = S.update, st = $('#up-status'), btn = $('#up-install');
+  btn.hidden = true;
+  if (!u) st.textContent = '';
+  else if (u.checking) st.textContent = 'Checking…';
+  else if (u.error) st.textContent = `Couldn't check: ${u.error}`;
+  else if (u.newer) {
+    st.textContent = u.progress != null ? `Downloading ${Math.round(u.progress * 100)}%…` : `Version ${u.latest} is available.`;
+    btn.hidden = u.progress != null;
+    btn.textContent = u.asset ? 'Download and install' : 'Open release page';
+  } else st.textContent = u.latest ? `Up to date (latest: ${u.latest}).` : 'No releases published yet.';
+  document.querySelector('nav [data-view="settings"]').textContent = `Settings${u && u.newer ? ' ●' : ''}`;
+}
+$('#ab-repo').onclick = async () => { const a = await sw.call('app:about'); sw.call('openExternal', a.repo); };
+$('#up-check').onclick = async () => { $('#up-status').textContent = 'Checking…'; await sw.call('update:check'); };
+$('#up-install').onclick = async () => fail(await sw.call('update:install'));
+
+// Projects tab (read when shown, and after a change).
+let P = null;
+async function loadProjects() { P = await sw.call('projects:list'); renderProjects(); }
+function renderProjects() {
+  const el = $('#projects');
+  if (!P) { el.innerHTML = '<p class="empty">Loading…</p>'; return; }
+  if (!P.length) { el.innerHTML = '<p class="empty">No projects yet. They appear once Claude Code has worked in a folder.</p>'; return; }
+  el.innerHTML = P.map((p, i) => {
+    const n = p.sessions.length;
+    const titles = p.sessions.slice(0, 3).filter(s => s.title).map(s => `<span>${esc(s.title)}</span>`).join('');
+    const why = p.scratch ? 'Scratch sessions live in the desktop app’s own data' : p.protected ? 'This folder is a drive, your user folder or a system folder' : '';
+    return `<div class="project" data-i="${i}">
+      <div class="main">
+        <div class="name">${p.path ? `<button class="link" data-act="open" title="Open folder">${esc(p.name)}</button>` : esc(p.name)}</div>
+        ${p.path ? `<div class="path" title="${esc(p.path)}">${esc(p.path)}</div>` : ''}
+        <div class="meta">${n} conversation${n === 1 ? '' : 's'} · last active ${ago(p.lastActivityAt)}</div>
+        ${titles ? `<div class="titles">${titles}</div>` : ''}
+      </div>
+      <div class="acts">
+        <button class="small" data-act="copy" ${why ? `disabled title="${esc(why)}"` : ''}>Copy</button>
+        <button class="small danger" data-act="delete" ${why ? `disabled title="${esc(why)}"` : ''}>Delete</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+$('#projects').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const p = P[Number(b.closest('.project').dataset.i)];
+  if (b.dataset.act === 'open') return sw.call('projects:open', p.path);
+  b.disabled = true; const label = b.textContent; b.textContent = b.dataset.act === 'copy' ? 'Copying…' : 'Deleting…';
+  const r = fail(await sw.call(b.dataset.act === 'copy' ? 'projects:copy' : 'projects:delete', p.path));
+  b.disabled = false; b.textContent = label;
+  if (r && r.ok && b.dataset.act === 'delete') loadProjects();
+});
+$('#p-add').onclick = async () => {
+  const r = fail(await sw.call('projects:add'));
+  if (r && r.ok) { alert(`Added ${r.path} with ${r.sessions} conversation${r.sessions === 1 ? '' : 's'}. They show in switcher desktop windows the next time one opens.`); loadProjects(); }
+};
+
 function render() {
   if (!S) return;
-  renderAccounts(); renderTasks(); renderSettings();
+  renderAccounts(); renderTasks(); renderSettings(); renderClaudeHome(); renderAbout();
   document.querySelector('nav [data-view="tasks"]').textContent = `Tasks${S.tasks.some(t => t.status === 'running' || t.status === 'waiting-limit') ? ' ●' : ''}`;
 }
 
 function show(view) {
   for (const b of document.querySelectorAll('nav button')) b.classList.toggle('on', b.dataset.view === view);
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === `view-${view}`);
+  if (view === 'projects') loadProjects();
 }
 
 document.querySelector('nav').addEventListener('click', e => { if (e.target.dataset.view) show(e.target.dataset.view); });

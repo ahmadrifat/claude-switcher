@@ -31,7 +31,7 @@ Accounts, their Claude Code sign-ins, the desktop profiles, tasks and reports ar
 2. otherwise the folder chosen in *Settings › App › Change…*, remembered in `%USERPROFILE%\.claude-switcher.json`;
 3. otherwise `%USERPROFILE%\.claude-switcher`.
 
-*Change…* moves the data to the new folder and restarts the switcher (close the desktop windows the switcher opened first). A move to another drive copies the data and recreates the folder links the switcher uses.
+*Change…* moves the data to the new folder and restarts the switcher (close the desktop windows the switcher opened first); *Move to default location* moves it back. A move to another drive copies the data and recreates the folder links the switcher uses.
 
 The default isn't under AppData on purpose: a program started from inside the Claude desktop app runs in the app's package, and Windows redirects its AppData writes into the app's private storage, where a switcher started from the Start menu can't see them and where they'd be wiped with the app. A data folder from an earlier version (`%APPDATA%\Claude Multi-Account`) is moved over on first start.
 
@@ -81,6 +81,13 @@ powershell -ExecutionPolicy Bypass -File scripts\add-shortcut.ps1 -Startup
   - **wrapping up**: automatic, near the limit (95%, or on track to hit it within 10 minutes). Each switcher session on the account hands off at its next tool use or message. It ends when usage drops back; there is no Cancel.
   - **wrap-up requested · waiting for the current reply**: you pressed *Wrap up now*. The switcher only allows it while something on the account is running (a task, or a session in a switcher window or terminal). The session finishes its current reply, then writes `HANDOFF.md` before stopping. Messages typed into a switcher window on that account are not sent meanwhile.
   - **wrapping up · don't send messages**: the handoff is being written. Once the switcher has continued the session on another account, the flag clears and the card is back to normal. *Cancel wrap-up* stops a wrap-up that hasn't reached a session yet.
+
+- **Projects.** The *Projects* tab lists every folder Claude Code has worked in, with its conversations (newest first; scratch sessions as *No folder*). Click a name to open the folder.
+  - **Copy** packs a project with its conversations into a `<name>.claude-project` folder, for example on a portable drive. Dependency folders (`node_modules`, `.venv`, …) are left out unless you tick the box. The conversations travel along, including anything pasted into them.
+  - **Add project** unpacks such a package into a folder you choose on this PC, and rewrites the folder path inside the conversations so they resume there. They appear in switcher desktop windows the next time one opens.
+  - **Delete** permanently deletes the project folder and its conversations, after asking. It refuses drives, your user folder, system folders and Claude's own folders, and never deletes through a folder link.
+- **Claude project data.** *Settings › Claude project data* moves `%USERPROFILE%\.claude` (conversations, history, plugins, settings) to another internal NTFS drive and leaves a link at the usual place, so Claude Code and the desktop app keep working unchanged. Close Claude while it moves. A move to another drive keeps the old copy until you delete it there; *Move to default location* moves it back.
+- **Updates.** *Settings › About › Check for update* asks GitHub for the newest release; the installed app downloads and runs its installer (your data stays). It also checks quietly at each start.
 
 ## How the next account is chosen
 

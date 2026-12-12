@@ -13,6 +13,9 @@ const { fetchUsage, fromRateLimit } = require('./lib/usage');
 const { Runner, prompts } = require('./lib/runner');
 
 const datadir = require('./lib/datadir');
+const claudehome = require('./lib/claudehome');
+const projects = require('./lib/projects');
+const updater = require('./lib/update');
 
 app.setName('Claude Switcher');
 // Data lives in ~/.claude-switcher (see lib/datadir.js); an older
@@ -225,7 +228,7 @@ async function openDesktop(a) {
   const where = desktop.whereOpen(UD(), a, list, mainUuid());
   if (where === 'switcher') { await desktop.launch(UD(), a); return { ok: true, shown: 'switcher' }; }
   if (where === 'main') { await desktop.showMain(); return { ok: true, shown: 'main' }; }
-  const extra = runner.tasks.filter(t => t.sessionId).map(t => ({ cliSessionId: t.sessionId, cwd: t.cwd, title: t.title, createdAt: t.createdAt, lastActivityAt: t.endedAt || t.createdAt }));
+  const extra = [...runner.tasks.filter(t => t.sessionId).map(t => ({ cliSessionId: t.sessionId, cwd: t.cwd, title: t.title, createdAt: t.createdAt, lastActivityAt: t.endedAt || t.createdAt })), ...importedSessions()];
   let synced = null;
   try { synced = desktop.syncSessions(UD(), a, store.accounts, extra); } catch (e) { synced = { added: 0, error: e.message }; }
   await desktop.launch(UD(), a);
@@ -325,6 +328,9 @@ function publicState() {
     tasks: runner.tasks.map(t => ({ ...t, log: t.log.slice(-200) })),
     settings: settings(),
     plugin: pluginStatus(),
+    claudeHome: claudeHomeState(),
+    update: updateState,
+    version: app.getVersion(),
     claudeBinary: claude.claudeBinary(),
   };
 }
@@ -379,15 +385,19 @@ function startupInfo() {
 
 // Settings → Data folder → Change: pick a folder, then restart to move the data
 // there (it is in use while the switcher runs).
-async function moveDataFolder() {
+async function moveDataFolder({ toDefault = false } = {}) {
   const cur = datadir.resolve();
   if (cur.source === 'env') return { ok: false, reason: 'The data folder is set by the CLAUDE_SWITCHER_HOME environment variable. Change or remove it there.' };
   if (runner.running().length) return { ok: false, reason: 'Stop the running tasks first.' };
   const open = (await desktop.instances()).filter(i => i.profile && i.profile.toLowerCase().startsWith(UD().toLowerCase()));
   if (open.length) return { ok: false, reason: 'Close the desktop windows the switcher opened first: their profiles are in the data folder.' };
-  const r = await dialog.showOpenDialog(win, { title: 'Choose where Claude Switcher keeps its data', properties: ['openDirectory', 'createDirectory'] });
-  if (r.canceled) return { ok: false };
-  const target = datadir.targetFor(r.filePaths[0]);
+  let target;
+  if (toDefault) target = datadir.defaultDir();
+  else {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose where Claude Switcher keeps its data', properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled) return { ok: false };
+    target = datadir.targetFor(r.filePaths[0]);
+  }
   const { response } = await dialog.showMessageBox(win, {
     type: 'question', buttons: ['Move and restart', 'Cancel'], defaultId: 0, cancelId: 1,
     message: `Move the switcher's data to\n${target}?`,
@@ -397,6 +407,139 @@ async function moveDataFolder() {
   try { datadir.requestMove(target); } catch (e) { return { ok: false, reason: e.message }; }
   app.relaunch(); app.isQuitting = true; app.exit(0);
   return { ok: true };
+}
+
+// ---------------------------------------------------------------- Claude's project data (~/.claude)
+let claudeHomeBusy = null; // progress text while a move runs
+function claudeHomeState() {
+  const i = claudehome.info();
+  const old = settings().claudeHomeOld;
+  return { ...i, old: old && fs.existsSync(old) ? old : null, busy: claudeHomeBusy };
+}
+
+async function moveClaudeHome({ toDefault = false } = {}) {
+  if (claudeHomeBusy) return { ok: false, reason: 'A move is already running.' };
+  if (runner.running().length) return { ok: false, reason: 'Stop the running tasks first.' };
+  const running = await claudehome.claudeProcesses();
+  if (running.length) return { ok: false, reason: `Close ${running.join(' and ')} first (including windows in the tray): they keep files in this folder open. Then try again.` };
+  let to = null;
+  if (!toDefault) {
+    const r = await dialog.showOpenDialog(win, { title: "Choose where Claude keeps its project data", properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled) return { ok: false };
+    const chosen = r.filePaths[0];
+    const empty = (() => { try { return fs.readdirSync(chosen).length === 0; } catch { return true; } })();
+    to = empty ? chosen : path.join(chosen, '.claude');
+    const err = claudehome.checkTarget(to) || await claudehome.checkDrive(to);
+    if (err) return { ok: false, reason: err };
+  }
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'question', buttons: ['Move', 'Cancel'], defaultId: 0, cancelId: 1,
+    message: toDefault ? `Move Claude's project data back to\n${claudehome.home()}?` : `Move Claude's project data to\n${to}?`,
+    detail: toDefault ? 'The link at that place is replaced by the folder itself.'
+      : `Conversations, history, plugins and settings move there, and ${claudehome.home()} becomes a link to it, so Claude Code and the desktop app keep working unchanged. Keep Claude closed until it is done.`,
+  });
+  if (response !== 0) return { ok: false };
+  claudeHomeBusy = 'Moving…'; broadcast();
+  let n = 0, last = 0;
+  try {
+    const r = await claudehome.move(to, () => { n++; if (Date.now() - last > 500) { last = Date.now(); claudeHomeBusy = `Moving… ${n} files`; broadcast(); } });
+    store.data.switcher = { ...settings(), claudeHomeOld: r.old || null }; store.save();
+    return { ok: true, old: r.old };
+  } catch (e) {
+    return { ok: false, reason: `The move failed, and nothing was changed: ${e.message}` };
+  } finally { claudeHomeBusy = null; broadcast(); }
+}
+
+async function deleteClaudeHomeOld() {
+  const old = settings().claudeHomeOld;
+  if (!old || !fs.existsSync(old)) return { ok: true };
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1,
+    message: `Delete the old copy of Claude's project data?\n${old}`, detail: 'This cannot be undone. Do it once Claude works from the new place.',
+  });
+  if (response !== 0) return { ok: false };
+  try { claudehome.removeTree(old); } catch (e) { return { ok: false, reason: e.message }; }
+  store.data.switcher = { ...settings(), claudeHomeOld: null }; store.save(); broadcast();
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------- projects
+const importedFile = () => path.join(UD(), 'imported-sessions.json');
+const importedSessions = () => readJson(importedFile(), []);
+
+async function copyProject(projectPath) {
+  const bad = projects.unsafeToDelete(projectPath);
+  if (bad) return { ok: false, reason: `${projectPath} is ${bad}; it can't be copied as a project.` };
+  const { response, checkboxChecked } = await dialog.showMessageBox(win, {
+    type: 'question', buttons: ['Choose where…', 'Cancel'], defaultId: 0, cancelId: 1,
+    message: `Copy ${path.basename(projectPath)} with its Claude conversations`,
+    detail: 'Makes a package you can carry to another PC and add there with Add project. The conversations travel along, including anything pasted into them (keys, passwords).',
+    checkboxLabel: `Include dependency folders (${[...projects.DEPENDENCY_DIRS].slice(0, 3).join(', ')}…)`, checkboxChecked: false,
+  });
+  if (response !== 0) return { ok: false };
+  const r = await dialog.showOpenDialog(win, { title: 'Where should the copy go?', properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled) return { ok: false };
+  try {
+    const pkg = await projects.exportProject(projectPath, r.filePaths[0], { includeDependencies: checkboxChecked, version: app.getVersion() });
+    shell.showItemInFolder(pkg);
+    return { ok: true, path: pkg };
+  } catch (e) { return { ok: false, reason: e.message }; }
+}
+
+async function addProject() {
+  const a = await dialog.showOpenDialog(win, { title: `Choose a copied project (a folder ending in ${projects.PACKAGE_SUFFIX})`, properties: ['openDirectory'] });
+  if (a.canceled) return { ok: false };
+  let m; try { m = projects.readPackage(a.filePaths[0]); } catch (e) { return { ok: false, reason: e.message }; }
+  const b = await dialog.showOpenDialog(win, { title: `Where should ${m.name} go? (a folder named ${m.name} is made inside)`, properties: ['openDirectory', 'createDirectory'] });
+  if (b.canceled) return { ok: false };
+  try {
+    const r = await projects.importProject(a.filePaths[0], b.filePaths[0]);
+    const list = importedSessions().filter(x => !r.sessions.some(s => s.cliSessionId === x.cliSessionId));
+    writeJson(importedFile(), [...list, ...r.sessions]);
+    return { ok: true, path: r.path, sessions: r.sessions.length };
+  } catch (e) { return { ok: false, reason: e.message }; }
+}
+
+async function deleteProject(projectPath) {
+  const bad = projects.unsafeToDelete(projectPath);
+  if (bad) return { ok: false, reason: `Not deleting ${projectPath}: it is ${bad}.` };
+  if (runner.running().some(t => t.cwd && path.resolve(t.cwd).toLowerCase() === path.resolve(projectPath).toLowerCase())) return { ok: false, reason: 'A task is running in this project. Stop it first.' };
+  const n = projects.sessionsOf(projectPath).length;
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning', buttons: ['Delete', 'Cancel'], defaultId: 1, cancelId: 1,
+    message: `Delete ${path.basename(projectPath)}?`,
+    detail: `This permanently deletes the folder\n${projectPath}\nand its ${n} Claude conversation${n === 1 ? '' : 's'}. It cannot be undone.`,
+  });
+  if (response !== 0) return { ok: false };
+  try {
+    const r = projects.deleteProject(projectPath);
+    const ids = new Set(r.ids);
+    writeJson(importedFile(), importedSessions().filter(x => !ids.has(x.cliSessionId)));
+    for (const a of store.accounts) desktop.removeRecords(UD(), a, ids);
+    return { ok: true, ...r };
+  } catch (e) { return { ok: false, reason: e.message }; }
+}
+
+// ---------------------------------------------------------------- updates
+let updateState = null; // last check result, plus download progress
+async function checkUpdate() {
+  try { updateState = { ...(await updater.check(app.getVersion())), checkedAt: Date.now() }; }
+  catch (e) { updateState = { error: e.message, checkedAt: Date.now() }; }
+  broadcast();
+  return updateState;
+}
+
+async function installUpdate() {
+  if (!updateState || !updateState.newer) return { ok: false, reason: 'No newer version found.' };
+  if (!app.isPackaged || !updateState.asset) { shell.openExternal(updateState.url); return { ok: true, opened: true }; }
+  if (runner.running().length) return { ok: false, reason: 'Stop the running tasks first: installing restarts the switcher.' };
+  try {
+    const file = await updater.download(updateState.asset, fetch, f => { updateState = { ...updateState, progress: f }; broadcast(); });
+    const { spawn } = require('child_process');
+    spawn(file, [], { detached: true, stdio: 'ignore' }).unref();
+    app.isQuitting = true; setTimeout(() => app.exit(0), 500);
+    return { ok: true };
+  } catch (e) { updateState = { ...updateState, progress: null }; broadcast(); return { ok: false, reason: e.message }; }
 }
 
 // ---------------------------------------------------------------- IPC
@@ -433,7 +576,20 @@ function setupIpc() {
   ipcMain.handle('plugin:install', () => installPlugin());
   ipcMain.handle('data:info', () => ({ ...datadir.resolve(), pointer: datadir.pointerFile(), defaultDir: datadir.defaultDir() }));
   ipcMain.handle('data:open', () => shell.openPath(UD()));
-  ipcMain.handle('data:move', () => moveDataFolder());
+  ipcMain.handle('data:move', (_e, toDefault) => moveDataFolder({ toDefault: !!toDefault }));
+  ipcMain.handle('claudeHome:info', () => claudeHomeState());
+  ipcMain.handle('claudeHome:open', () => shell.openPath(claudehome.info().real));
+  ipcMain.handle('claudeHome:move', (_e, toDefault) => moveClaudeHome({ toDefault: !!toDefault }));
+  ipcMain.handle('claudeHome:deleteOld', () => deleteClaudeHomeOld());
+  ipcMain.handle('projects:list', () => projects.list().map(p => ({ ...p, protected: p.path ? !!projects.unsafeToDelete(p.path) : true })));
+  ipcMain.handle('projects:open', (_e, p) => shell.openPath(p));
+  ipcMain.handle('projects:copy', (_e, p) => copyProject(p));
+  ipcMain.handle('projects:add', () => addProject());
+  ipcMain.handle('projects:delete', (_e, p) => deleteProject(p));
+  ipcMain.handle('app:about', () => ({ version: app.getVersion(), packaged: app.isPackaged, repo: `https://github.com/${updater.REPO}`, releases: updater.RELEASES, update: updateState }));
+  ipcMain.handle('update:check', () => checkUpdate());
+  ipcMain.handle('update:install', () => installUpdate());
+  ipcMain.handle('openExternal', (_e, url) => { if (/^https:\/\/github\.com\//.test(url)) shell.openExternal(url); });
   ipcMain.handle('startup:get', () => startupInfo());
   ipcMain.handle('startup:set', (_e, on) => { app.setLoginItemSettings({ openAtLogin: !!on, args: ['--hidden'] }); return startupInfo(); });
   ipcMain.handle('openPath', (_e, p) => shell.openPath(p));
@@ -478,6 +634,7 @@ app.whenReady().then(async () => {
   refreshAll(true);
   pollDesktop();
   runner.resumeAll();
+  setTimeout(checkUpdate, 15000); // quietly, once per start
   setInterval(() => refreshAll(false), settings().pollMin * 60000);
   setInterval(() => syncState(), 30000);
   setInterval(watchHandoffs, 10000);
