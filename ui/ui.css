@@ -101,5 +101,6 @@ button.link.danger { color: var(--bad); }
 /* About: app on the left, author on the right */
 .about { display: flex; gap: 24px; align-items: flex-start; }
 .about > div:first-child { flex: 1; min-width: 0; }
-.author { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12.5px; padding-top: 2px; }
+.author { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12.5px; }
+.author h2 { margin-bottom: 3px; }
 .author .who { font-weight: 600; font-size: 13.5px; }
