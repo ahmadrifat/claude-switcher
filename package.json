@@ -11,7 +11,7 @@
     "start": "electron .",
     "test": "node --test test/picker.test.js test/runner.test.js test/desktop.test.js test/datadir.test.js test/features.test.js",
     "pack": "electron-builder --win --dir",
-    "dist": "electron-builder --win nsis"
+    "dist": "electron-builder --win nsis --publish never"
   },
   "devDependencies": {
     "electron": "33.4.11",
