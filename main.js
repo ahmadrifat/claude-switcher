@@ -16,6 +16,7 @@ const datadir = require('./lib/datadir');
 const claudehome = require('./lib/claudehome');
 const projects = require('./lib/projects');
 const updater = require('./lib/update');
+const ides = require('./lib/ides');
 
 app.setName('Claude Switcher');
 // Data lives in ~/.claude-switcher (see lib/datadir.js); an older
@@ -123,7 +124,7 @@ function syncState() {
   for (const a of store.accounts) {
     const u = usage(a.id);
     const forced = store.usage.forceWrapUp[a.id];
-    const w = forced ? { wrap: true, reason: 'wrap-up requested by you' } : picker.needsWrapUp(u, Date.now(), opts());
+    const w = forced ? { wrap: true, reason: 'wrap-up requested by you' } : picker.needsWrapUp(u, Date.now(), opts(), a);
     const m = wrapMemo[a.id] || (wrapMemo[a.id] = { wrap: false, epoch: 0 });
     if (w.wrap && !m.wrap) m.epoch = Date.now();
     m.wrap = !!w.wrap;
@@ -329,6 +330,8 @@ function publicState() {
     settings: settings(),
     plugin: pluginStatus(),
     claudeHome: claudeHomeState(),
+    ides: ideList(),
+    ideBusy,
     update: updateState,
     version: app.getVersion(),
     claudeBinary: claude.claudeBinary(),
@@ -520,6 +523,119 @@ async function deleteProject(projectPath) {
   } catch (e) { return { ok: false, reason: e.message }; }
 }
 
+// ---------------------------------------------------------------- editors (Claude extension sign-in)
+// Each editor: { id, name, exe, dir, settings }. Its Claude extension uses the
+// account whose Claude Code folder its settings point to (see lib/ides.js).
+let ideBusy = null; // { ideId, text } while a switch runs
+const savedIdes = () => settings().ides || [];
+function saveIdes(list) { store.data.switcher = { ...settings(), ides: list }; store.save(); broadcast(); }
+
+function ideAccount(ide) {
+  const cur = ides.currentConfigDir(ide.settings);
+  if (!cur) return { accountId: null, custom: false };
+  const a = store.accounts.find(x => path.resolve(claude.configDirFor(UD(), x.id)).toLowerCase() === path.resolve(cur).toLowerCase());
+  return { accountId: a ? a.id : null, custom: !a };
+}
+const ideList = () => savedIdes().map(i => ({ ...i, ...ideAccount(i), missing: !fs.existsSync(i.exe) }));
+
+async function pickIde(title) {
+  const r = await dialog.showOpenDialog(win, {
+    title, properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe'] }],
+    defaultPath: path.join(process.env.LOCALAPPDATA || os.homedir(), 'Programs'),
+  });
+  if (r.canceled) return null;
+  return ides.inspect(r.filePaths[0]);
+}
+
+async function addIde() {
+  let info; try { info = await pickIde('Choose the editor (its .exe), e.g. Code.exe, Windsurf.exe, Cursor.exe'); } catch (e) { return { ok: false, reason: e.message }; }
+  if (!info) return { ok: false };
+  if (savedIdes().some(i => i.exe.toLowerCase() === info.exe.toLowerCase())) return { ok: false, reason: `${info.name} is already in the list.` };
+  saveIdes([...savedIdes(), { id: Math.random().toString(16).slice(2, 10), ...info }]);
+  return { ok: true };
+}
+
+async function changeIde(id) {
+  const old = savedIdes().find(i => i.id === id); if (!old) return { ok: false };
+  let info; try { info = await pickIde(`Where is ${old.name} now?`); } catch (e) { return { ok: false, reason: e.message }; }
+  if (!info) return { ok: false };
+  saveIdes(savedIdes().map(i => (i.id === id ? { ...i, ...info } : i)));
+  return { ok: true };
+}
+
+async function removeIde(id) {
+  const ide = savedIdes().find(i => i.id === id); if (!ide) return { ok: false };
+  const { accountId } = ideAccount(ide);
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'question', buttons: ['Remove', 'Cancel'], defaultId: 0, cancelId: 1,
+    message: `Remove ${ide.name} from the list?`,
+    detail: accountId ? `Its Claude extension goes back to your normal Claude sign-in from the next time ${ide.name} starts.` : 'Nothing in the editor changes.',
+  });
+  if (response !== 0) return { ok: false };
+  if (accountId) { try { ides.setConfigDir(ide.settings, null); } catch (e) { return { ok: false, reason: e.message }; } }
+  saveIdes(savedIdes().filter(i => i.id !== id));
+  return { ok: true };
+}
+
+async function ideIcons() {
+  const out = {};
+  for (const i of savedIdes()) { try { out[i.id] = (await app.getFileIcon(i.exe, { size: 'normal' })).toDataURL(); } catch {} }
+  return out;
+}
+
+// Sign the editor's Claude extension in to an account (acctId null = the
+// normal sign-in). A running editor is closed (after the user saves) and
+// started again, since the extension reads the setting when it starts.
+async function loginIde(acctId, ideId) {
+  if (ideBusy) return { ok: false, reason: 'Another editor is switching. Wait for it to finish.' };
+  const ide = savedIdes().find(i => i.id === ideId);
+  if (!ide) return { ok: false, reason: 'That editor is no longer in the list.' };
+  if (!fs.existsSync(ide.exe)) return { ok: false, reason: `${ide.name} isn't at ${ide.exe} any more. Use Change in Settings › Claude in your editors.` };
+  const a = acctId ? store.get(acctId) : null;
+  if (acctId && !a) return { ok: false };
+  const who = a ? (a.label || a.email || 'this account') : 'your normal Claude sign-in';
+  if (a) {
+    prepare(a);
+    if (!claude.codeSignedIn(UD(), a.id)) {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question', buttons: ['Sign in', 'Cancel'], defaultId: 0, cancelId: 1,
+        message: `${who} isn't signed in to Claude Code yet`,
+        detail: `${ide.name}'s Claude extension uses the Claude Code sign-in. Sign in now in the browser; ${ide.name} switches once it's done.`,
+      });
+      if (response !== 0) return { ok: false };
+      await claude.authLogin(UD(), a, () => {});
+      await refreshAuth(a, true); syncState(); broadcast();
+      if (!claude.codeSignedIn(UD(), a.id)) return { ok: false, reason: 'The Claude Code sign-in did not finish.' };
+    }
+  }
+  const target = a ? claude.configDirFor(UD(), a.id) : null;
+  const cur = ides.currentConfigDir(ide.settings);
+  if ((cur && target && path.resolve(cur).toLowerCase() === path.resolve(target).toLowerCase()) || (!cur && !target)) {
+    return { ok: true, message: `${ide.name} already uses ${who}.` };
+  }
+  const running = await ides.isRunning(ide.exe);
+  if (running) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Done', 'Cancel'], defaultId: 0, cancelId: 1, noLink: true,
+      message: `Save all pending work in ${ide.name}, then click Done.`,
+      detail: `${ide.name} closes (all its windows) and starts again with its Claude extension signed in as ${who}. Let any Claude reply in it finish first. If a file is still unsaved, ${ide.name} asks you about it.`,
+    });
+    if (response !== 0) return { ok: false };
+  }
+  try {
+    if (running) {
+      ideBusy = { ideId, text: `Closing ${ide.name}…` }; broadcast();
+      if (!(await ides.closeGracefully(ide.exe))) return { ok: false, reason: `${ide.name} is still open (it may be asking about unsaved files). Close it yourself, then try again. Nothing was changed.` };
+    }
+    ideBusy = { ideId, text: 'Switching…' }; broadcast();
+    ides.setConfigDir(ide.settings, target);
+    if (running) { ideBusy = { ideId, text: `Starting ${ide.name}…` }; broadcast(); ides.start(ide.exe); }
+    return { ok: true, message: running ? null : `${ide.name}'s Claude extension uses ${who} from the next time ${ide.name} starts.` };
+  } catch (e) {
+    return { ok: false, reason: e.message };
+  } finally { ideBusy = null; broadcast(); }
+}
+
 // ---------------------------------------------------------------- updates
 let updateState = null; // last check result, plus download progress
 async function checkUpdate() {
@@ -554,7 +670,7 @@ function setupIpc() {
     return r;
   });
   ipcMain.handle('account:update', (_e, id, patch) => {
-    const allowed = ['label', 'planWeight', 'tier', 'disabled'];
+    const allowed = ['label', 'planWeight', 'tier', 'disabled', 'wrapAt'];
     const clean = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
     store.update(id, clean); syncState(); broadcast();
   });
@@ -587,6 +703,12 @@ function setupIpc() {
   ipcMain.handle('projects:add', () => addProject());
   ipcMain.handle('projects:delete', (_e, p) => deleteProject(p));
   ipcMain.handle('app:about', () => ({ version: app.getVersion(), packaged: app.isPackaged, repo: `https://github.com/${updater.REPO}`, releases: updater.RELEASES, update: updateState }));
+  ipcMain.handle('ides:add', () => addIde());
+  ipcMain.handle('ides:change', (_e, id) => changeIde(id));
+  ipcMain.handle('ides:remove', (_e, id) => removeIde(id));
+  ipcMain.handle('ides:open', (_e, id) => { const i = savedIdes().find(x => x.id === id); if (i) shell.openPath(i.dir); });
+  ipcMain.handle('ides:icons', () => ideIcons());
+  ipcMain.handle('ide:login', (_e, acctId, ideId) => loginIde(acctId, ideId));
   ipcMain.handle('update:check', () => checkUpdate());
   ipcMain.handle('update:install', () => installUpdate());
   ipcMain.handle('openExternal', (_e, url) => { if (/^https:\/\/github\.com\//.test(url) || url === 'mailto:rifatahmadabdullah@gmail.com') shell.openExternal(url); });

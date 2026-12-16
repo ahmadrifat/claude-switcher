@@ -1,7 +1,7 @@
 {
   "name": "claude-switcher",
   "productName": "Claude Switcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Tray app that keeps several Claude accounts signed in and moves Claude Code work to the account with the most usage left.",
   "author": "Ahmad Abdullah Rifat",
   "license": "MIT",
@@ -9,7 +9,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/picker.test.js test/runner.test.js test/desktop.test.js test/datadir.test.js test/features.test.js",
+    "test": "node --test test/picker.test.js test/runner.test.js test/desktop.test.js test/datadir.test.js test/features.test.js test/ides.test.js",
     "pack": "electron-builder --win --dir",
     "dist": "electron-builder --win nsis --publish never"
   },
@@ -56,5 +56,8 @@
   },
   "allowScripts": {
     "electron@33.4.11": true
+  },
+  "dependencies": {
+    "jsonc-parser": "^3.3.1"
   }
 }

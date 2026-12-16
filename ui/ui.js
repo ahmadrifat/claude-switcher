@@ -25,6 +25,38 @@ function meter(name, v, reset) {
   return `<div class="meter"><div class="lbl"><span>${name}</span><span>${p == null ? '—' : Math.round(p) + '%'} ${reset ? '· ' + when(reset) : ''}</span></div><div class="bar"><i class="${cls}" style="width:${p ?? 0}%"></i></div></div>`;
 }
 
+// Sign-ins: a ✓ when done (click to sign in again), a button when missing.
+function signInControls(a) {
+  const web = a.signedIn !== false, code = !!(a.auth && a.auth.loggedIn);
+  const one = (ok, act, name, why) => ok
+    ? `<button class="link signed" data-act="${act}" title="Signed in. ${why} Click to sign in again.">${name} ✓</button>`
+    : `<button class="small" data-act="${act}" title="${why}">Sign in to ${name}</button>`;
+  return `<span class="signins">${one(web, 'signin', 'claude.ai', 'Used to read this account’s usage.')}${one(code, 'code', 'Claude Code', 'Used by tasks, terminals and your editors’ Claude extension.')}</span>`;
+}
+
+// Login to IDE: a menu of the editors added in Settings.
+let ideMenuFor = null;
+let ideIconCache = {};
+function ideControl(a) {
+  const list = S.ides || [];
+  const busy = S.ideBusy;
+  const items = list.length ? list.map(i => {
+    const on = i.accountId === a.id;
+    const icon = ideIconCache[i.id] ? `<img src="${ideIconCache[i.id]}" alt="">` : '<span class="noicon"></span>';
+    return `<button data-act="ide" data-ide="${i.id}" ${i.missing ? 'disabled title="Not found; use Change in Settings"' : ''}>
+      <span class="ide-item">${icon}<b>${esc(i.name)}</b>${on ? '<span class="ok">✓ signed in</span>' : ''}</span>
+      ${busy && busy.ideId === i.id ? `<small>${esc(busy.text)}</small>` : ''}</button>`;
+  }).join('') : '<button data-act="ide-settings"><b>Add your editor…</b><small>VS Code, Windsurf, Cursor, Antigravity, Trae, Qoder…</small></button>';
+  return `<span class="dd"><button class="small" data-act="ide-menu" title="Sign your editor's Claude extension in to this account">Login to IDE ▾</button>${ideMenuFor === a.id ? `<div class="dd-menu">${items}</div>` : ''}</span>`;
+}
+document.addEventListener('click', e => { if (ideMenuFor && !e.target.closest('.dd')) { ideMenuFor = null; renderAccounts(); } });
+
+function wrapOptions(v) {
+  const def = (S.settings && S.settings.wrapAt) || 95;
+  const vals = [50, 60, 70, 75, 80, 85, 90, 95];
+  return `<option value="">Default (${def}%)</option>` + vals.map(n => `<option value="${n}" ${v === n ? 'selected' : ''}>${n}%</option>`).join('');
+}
+
 function renderAccounts() {
   const best = S.accounts.find(a => a.id === S.best);
   $('#best').innerHTML = best
@@ -49,12 +81,15 @@ function renderAccounts() {
       <div class="meters">${meter('5-hour', u.fiveHour, u.fiveHourResetsAt)}${meter('Weekly', u.sevenDay, u.sevenDayResetsAt)}</div>
       <div class="actions">
         ${desktopControl(a.desktopOpen)}
-        <button class="small" data-act="signin">Sign in to claude.ai</button>
-        <button class="small" data-act="code">${a.auth && a.auth.loggedIn ? 'Claude Code ✓' : 'Sign in to Claude Code'}</button>
+        ${ideControl(a)}
         <button class="small" data-act="wrap">${a.forced ? 'Cancel wrap-up' : 'Wrap up now'}</button>
-        <span class="spacer"></span>
+        ${signInControls(a)}
+      </div>
+      <div class="actions opts">
+        <label title="Start handing off when 5-hour or weekly usage reaches this. Default is set in Settings › When to hand off." style="margin:0">Hand off at <select data-field="wrapAt">${wrapOptions(a.wrapAt)}</select></label>
         <label title="Lower is tried first; empty = by score" style="margin:0">Order <input data-field="tier" type="number" min="1" max="9" value="${a.tier ?? ''}"></label>
-        <label style="margin:0"><input data-field="disabled" type="checkbox" ${a.disabled ? '' : 'checked'}> Use</label>
+        <label style="margin:0" title="Untick to leave this account out of switching"><input data-field="disabled" type="checkbox" ${a.disabled ? '' : 'checked'}> Use</label>
+        <span class="spacer"></span>
         <button class="small danger" data-act="remove">Remove</button>
       </div>
       ${a.id !== S.best && a.rank.reason ? `<div class="why">Not picked: ${esc(a.rank.reason)}</div>` : ''}
@@ -140,6 +175,40 @@ $('#data-default').onclick = async () => fail(await sw.call('data:move', true));
 $('#startup').onchange = async e => { await sw.call('startup:set', e.target.checked); renderApp(); };
 renderApp();
 
+// Settings › Claude in your editors.
+let ideIconKey = '';
+async function loadIdeIcons() {
+  const key = (S.ides || []).map(i => i.id + i.exe).join('|');
+  if (key === ideIconKey) return;
+  ideIconKey = key;
+  ideIconCache = await sw.call('ides:icons');
+  renderIdes(); renderAccounts();
+}
+function renderIdes() {
+  const list = S.ides || [];
+  const name = id => { const a = S.accounts.find(x => x.id === id); return a ? esc(a.email || a.label) : ''; };
+  $('#ides').innerHTML = list.length ? list.map(i => {
+    const icon = ideIconCache[i.id] ? `<img src="${ideIconCache[i.id]}" alt="">` : '<span class="noicon"></span>';
+    const who = i.accountId ? `Claude extension signed in as <b>${name(i.accountId)}</b> · <button class="link" data-act="normal">Use my normal sign-in</button>`
+      : i.custom ? 'Claude extension uses a custom Claude folder (set outside the switcher)' : 'Claude extension uses your normal sign-in';
+    const busy = S.ideBusy && S.ideBusy.ideId === i.id ? ` · ${esc(S.ideBusy.text)}` : '';
+    return `<div class="ide" data-id="${i.id}">
+      <div class="ide-name">${icon}<b>${esc(i.name)}</b></div>
+      <div class="ide-loc"><code title="${esc(i.dir)}">${esc(i.dir)}</code><div class="hint">${i.missing ? '<span class="risky">Not found here any more. Use Change.</span>' : who}${busy}</div></div>
+      <div class="acts"><button class="small" data-act="open">Open</button><button class="small" data-act="change">Change</button><button class="small danger" data-act="remove">Delete</button></div>
+    </div>`;
+  }).join('') : '<p class="hint">No editors added yet.</p>';
+}
+$('#ide-add').onclick = async () => fail(await sw.call('ides:add'));
+$('#ides').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const id = b.closest('.ide').dataset.id, act = b.dataset.act;
+  if (act === 'open') return sw.call('ides:open', id);
+  if (act === 'change') return fail(await sw.call('ides:change', id));
+  if (act === 'remove') return fail(await sw.call('ides:remove', id));
+  if (act === 'normal') { const r = fail(await sw.call('ide:login', null, id)); if (r && r.ok && r.message) alert(r.message); }
+});
+
 // Settings › Claude project data and About (from the pushed state).
 function renderClaudeHome() {
   const c = S.claudeHome; if (!c) return;
@@ -215,7 +284,7 @@ $('#p-add').onclick = async () => {
 
 function render() {
   if (!S) return;
-  renderAccounts(); renderTasks(); renderSettings(); renderClaudeHome(); renderAbout();
+  renderAccounts(); renderTasks(); renderSettings(); renderClaudeHome(); renderAbout(); renderIdes(); loadIdeIcons();
   document.querySelector('nav [data-view="tasks"]').textContent = `Tasks${S.tasks.some(t => t.status === 'running' || t.status === 'waiting-limit') ? ' ●' : ''}`;
 }
 
@@ -233,6 +302,14 @@ $('#accounts').addEventListener('click', async e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const id = b.closest('.card').dataset.id, a = S.accounts.find(x => x.id === id);
   const act = b.dataset.act;
+  if (act === 'ide-menu') { ideMenuFor = ideMenuFor === id ? null : id; renderAccounts(); return; }
+  if (act === 'ide-settings') { ideMenuFor = null; show('settings'); $('#ides-panel').scrollIntoView({ block: 'start' }); return; }
+  if (act === 'ide') {
+    ideMenuFor = null; renderAccounts();
+    const r = await sw.call('ide:login', id, b.dataset.ide);
+    if (r && !r.ok && r.reason) alert(r.reason); else if (r && r.message) alert(r.message);
+    return;
+  }
   if (act === 'desktop') sw.call('desktop:open', id);
   else if (act === 'signin') sw.call('account:signIn', id);
   else if (act === 'code') { b.textContent = 'Signing in… (see browser)'; await sw.call('account:codeSignIn', id); }
@@ -242,7 +319,7 @@ $('#accounts').addEventListener('click', async e => {
 $('#accounts').addEventListener('change', e => {
   const f = e.target.dataset.field; if (!f) return;
   const id = e.target.closest('.card').dataset.id;
-  const v = f === 'disabled' ? !e.target.checked : f === 'tier' ? (e.target.value ? Number(e.target.value) : null) : e.target.value;
+  const v = f === 'disabled' ? !e.target.checked : (f === 'tier' || f === 'wrapAt') ? (e.target.value ? Number(e.target.value) : null) : e.target.value;
   sw.call('account:update', id, { [f]: v });
 });
 

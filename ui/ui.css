@@ -104,3 +104,24 @@ button.link.danger { color: var(--bad); }
 .author { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 12.5px; }
 .author h2 { margin-bottom: 3px; }
 .author .who { font-weight: 600; font-size: 13.5px; }
+
+/* Sign-in marks on account cards */
+.signins { display: inline-flex; gap: 10px; align-items: center; margin-left: 2px; }
+button.link.signed { color: var(--ok); text-decoration: none; font-size: 12.5px; }
+button.link.signed:hover { text-decoration: underline; }
+
+/* Login to IDE menu and the editor list */
+.dd-menu .ide-item { display: flex; align-items: center; gap: 8px; }
+.dd-menu .ide-item .ok { color: var(--ok); font-size: 12px; margin-left: auto; padding-left: 12px; }
+.dd-menu img, .ide img, .noicon { width: 18px; height: 18px; flex: none; }
+.noicon { display: inline-block; border-radius: 4px; background: #eceae1; }
+.ide { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-top: 1px solid var(--line); }
+.ide:first-child { border-top: 0; }
+.ide-name { display: flex; align-items: center; gap: 8px; width: 170px; flex: none; }
+.ide-loc { flex: 1; min-width: 0; }
+.ide-loc code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ide-loc .hint { margin: 4px 0 0; }
+.ide .acts { display: flex; gap: 6px; flex: none; }
+#ides-panel .view-head { margin-bottom: 4px; }
+.actions.opts { margin-top: 8px; gap: 14px; }
+.actions label input[type=checkbox] { width: auto; margin: 0; }
