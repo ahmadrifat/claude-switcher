@@ -295,7 +295,15 @@ function buildTray() {
 }
 
 function showWindow() {
-  if (win && !win.isDestroyed()) { win.show(); win.focus(); return; }
+  if (win && !win.isDestroyed()) {
+    // Windows won't let a background app take focus; briefly keeping the
+    // window on top brings an already-open window to the front anyway.
+    if (win.isMinimized()) win.restore();
+    win.setAlwaysOnTop(true);
+    win.show(); win.focus(); app.focus({ steal: true });
+    setTimeout(() => { if (!win.isDestroyed()) win.setAlwaysOnTop(false); }, 300);
+    return;
+  }
   win = new BrowserWindow({
     width: 1040, height: 760, minWidth: 820, minHeight: 560, title: 'Claude Switcher', backgroundColor: '#faf9f5', autoHideMenuBar: true,
     icon: path.join(__dirname, "assets", "icon.ico"), webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true },
