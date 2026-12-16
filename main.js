@@ -18,6 +18,20 @@ const projects = require('./lib/projects');
 const updater = require('./lib/update');
 const ides = require('./lib/ides');
 
+// Windows can't start programs (claude.exe, PowerShell) without a PATH; if
+// the system's PATH is missing, fall back to the Windows folders.
+if (process.platform === 'win32' && !process.env.PATH) {
+  const root = process.env.SystemRoot || 'C:\\Windows';
+  process.env.PATH = [`${root}\\System32`, root, `${root}\\System32\\Wbem`, `${root}\\System32\\WindowsPowerShell\\v1.0`].join(';');
+}
+// A program that fails to start can leave a broken pipe behind (ENOTCONN,
+// EPIPE); that must not take the whole switcher down with an error box.
+process.on('uncaughtException', e => {
+  if (e && ['ENOTCONN', 'EPIPE', 'ECONNRESET'].includes(e.code)) { console.warn('ignored', e.code, e.message); return; }
+  console.error(e);
+  try { dialog.showErrorBox('Claude Switcher', `Something went wrong:\n${e && e.stack || e}`); } catch {}
+});
+
 app.setName('Claude Switcher');
 // Data lives in ~/.claude-switcher (see lib/datadir.js); an older
 // %APPDATA%\Claude Multi-Account folder is moved there on first start.
