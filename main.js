@@ -17,6 +17,8 @@ const claudehome = require('./lib/claudehome');
 const projects = require('./lib/projects');
 const updater = require('./lib/update');
 const ides = require('./lib/ides');
+const extension = require('./lib/extension');
+const { cleanEnv } = require('./lib/env');
 const { forceForeground } = require('./lib/foreground');
 
 // The switcher starts PowerShell, claude.exe and the desktop app; Windows
@@ -370,6 +372,7 @@ function publicState() {
     plugin: pluginStatus(),
     claudeHome: claudeHomeState(),
     ides: ideList(),
+    extension: extState,
     ideBusy,
     update: updateState,
     version: app.getVersion(),
@@ -575,7 +578,37 @@ function ideAccount(ide) {
   const a = store.accounts.find(x => path.resolve(claude.configDirFor(UD(), x.id)).toLowerCase() === path.resolve(cur).toLowerCase());
   return { accountId: a ? a.id : null, custom: !a };
 }
-const ideList = () => savedIdes().map(i => ({ ...i, ...ideAccount(i), missing: !fs.existsSync(i.exe) }));
+const ideList = () => savedIdes().map(i => {
+  const missing = !fs.existsSync(i.exe);
+  let extVersion = null; try { extVersion = missing ? null : extension.installedVersion(i); } catch {}
+  return { ...i, ...ideAccount(i), missing, extVersion, extBusy: extBusy[i.id] || null };
+});
+
+// ---------------------------------------------------------------- the editor extension
+// Newest release of the Claude Switcher extension (its own GitHub project).
+let extState = null;           // { latest: { version, url, asset } | null, checkedAt, error? }
+const extBusy = {};            // ideId -> text while installing
+async function checkExtension() {
+  try { extState = { latest: await extension.latest(), checkedAt: Date.now() }; }
+  catch (e) { extState = { ...(extState || {}), error: e.message, checkedAt: Date.now() }; }
+  broadcast();
+  return extState;
+}
+async function installExtension(ideId) {
+  const ide = savedIdes().find(i => i.id === ideId);
+  if (!ide) return { ok: false };
+  if (extBusy[ideId]) return { ok: false, reason: 'Already installing.' };
+  try {
+    if (!extState || !extState.latest || Date.now() - (extState.checkedAt || 0) > 10 * 60000) await checkExtension();
+    const rel = extState && extState.latest;
+    if (!rel) return { ok: false, reason: `No release of the extension is published yet (${extension.RELEASES}).` };
+    extBusy[ideId] = `Installing ${rel.version}…`; broadcast();
+    const v = await extension.install(ide, rel, cleanEnv());
+    return { ok: true, message: `Claude Switcher extension ${v} is installed in ${ide.name}. If ${ide.name} is open, reload its window (Developer: Reload Window) to use it.` };
+  } catch (e) {
+    return { ok: false, reason: `Couldn't install the extension in ${ide.name}: ${e.message}` };
+  } finally { delete extBusy[ideId]; broadcast(); }
+}
 
 async function pickIde(title) {
   const r = await dialog.showOpenDialog(win, {
@@ -747,6 +780,8 @@ function setupIpc() {
   ipcMain.handle('ides:remove', (_e, id) => removeIde(id));
   ipcMain.handle('ides:open', (_e, id) => { const i = savedIdes().find(x => x.id === id); if (i) shell.openPath(i.dir); });
   ipcMain.handle('ides:icons', () => ideIcons());
+  ipcMain.handle('ext:check', () => checkExtension());
+  ipcMain.handle('ext:install', (_e, id) => installExtension(id));
   ipcMain.handle('ide:login', (_e, acctId, ideId) => loginIde(acctId, ideId));
   ipcMain.handle('update:check', () => checkUpdate());
   ipcMain.handle('update:install', () => installUpdate());
@@ -796,6 +831,7 @@ app.whenReady().then(async () => {
   pollDesktop();
   runner.resumeAll();
   setTimeout(checkUpdate, 15000); // quietly, once per start
+  setTimeout(checkExtension, 20000);
   setInterval(() => refreshAll(false), settings().pollMin * 60000);
   setInterval(() => syncState(), 30000);
   setInterval(watchHandoffs, 10000);

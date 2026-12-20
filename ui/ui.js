@@ -198,18 +198,31 @@ function renderIdes() {
     const who = i.accountId ? `Claude extension signed in as <b>${name(i.accountId)}</b> · <button class="link" data-act="normal">Use my normal sign-in</button>`
       : i.custom ? 'Claude extension uses a custom Claude folder (set outside the switcher)' : 'Claude extension uses your normal sign-in';
     const busy = S.ideBusy && S.ideBusy.ideId === i.id ? ` · ${esc(S.ideBusy.text)}` : '';
+    const rel = S.extension && S.extension.latest;
+    const have = i.extVersion;
+    const upd = rel && (!have || newerVer(rel.version, have));
+    const ext = i.missing ? '' : `<div class="hint ext">Claude Switcher extension: ${have ? `<b>${esc(have)}</b> installed` : 'not installed'}${
+      i.extBusy ? ` · ${esc(i.extBusy)}` : upd ? ` · <b>${esc(rel.version)}</b> available <button class="link" data-act="ext">${have ? 'Update' : 'Install'}</button>` : have && rel ? ' · up to date' : ''}</div>`;
     return `<div class="ide" data-id="${i.id}">
       <div class="ide-name">${icon}<b>${esc(i.name)}</b></div>
-      <div class="ide-loc"><code title="${esc(i.dir)}">${esc(i.dir)}</code><div class="hint">${i.missing ? '<span class="risky">Not found here any more. Use Change.</span>' : who}${busy}</div></div>
+      <div class="ide-loc"><code title="${esc(i.dir)}">${esc(i.dir)}</code><div class="hint">${i.missing ? '<span class="risky">Not found here any more. Use Change.</span>' : who}${busy}</div>${ext}</div>
       <div class="acts"><button class="small" data-act="open">Open</button><button class="small" data-act="change">Change</button><button class="small danger" data-act="remove">Delete</button></div>
     </div>`;
   }).join('') : '<p class="hint">No editors added yet.</p>';
 }
 $('#ide-add').onclick = async () => fail(await sw.call('ides:add'));
+$('#ext-page').onclick = () => sw.call('openExternal', 'https://github.com/ahmadrifat/claude-switcher-extension/releases');
+$('#ext-check').onclick = async () => { $('#ext-status').textContent = 'Checking…'; await sw.call('ext:check'); };
+const newerVer = (a, b) => { const p = v => String(v || '').replace(/^v/i, '').split('-')[0].split('.').map(n => parseInt(n, 10) || 0); const x = p(a), y = p(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+function renderExtStatus() {
+  const e = S.extension;
+  $('#ext-status').textContent = !e ? '' : e.error ? `Couldn't check: ${e.error}` : e.latest ? `Latest extension: ${e.latest.version}` : 'No extension release published yet.';
+}
 $('#ides').addEventListener('click', async e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const id = b.closest('.ide').dataset.id, act = b.dataset.act;
   if (act === 'open') return sw.call('ides:open', id);
+  if (act === 'ext') { const r = fail(await sw.call('ext:install', id)); if (r && r.ok && r.message) alert(r.message); return; }
   if (act === 'change') return fail(await sw.call('ides:change', id));
   if (act === 'remove') return fail(await sw.call('ides:remove', id));
   if (act === 'normal') { const r = fail(await sw.call('ide:login', null, id)); if (r && r.ok && r.message) alert(r.message); }
@@ -290,7 +303,7 @@ $('#p-add').onclick = async () => {
 
 function render() {
   if (!S) return;
-  renderAccounts(); renderTasks(); renderSettings(); renderClaudeHome(); renderAbout(); renderIdes(); loadIdeIcons();
+  renderAccounts(); renderTasks(); renderSettings(); renderClaudeHome(); renderAbout(); renderIdes(); renderExtStatus(); loadIdeIcons();
   document.querySelector('nav [data-view="tasks"]').textContent = `Tasks${S.tasks.some(t => t.status === 'running' || t.status === 'waiting-limit') ? ' ●' : ''}`;
 }
 
