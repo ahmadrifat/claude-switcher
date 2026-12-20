@@ -149,3 +149,18 @@ test('update check compares versions and finds the installer', async () => {
   const none = await update.check('0.1.0', async () => ({ ok: false, status: 404 }));
   assert.strictEqual(none.newer, false);
 });
+
+test('update check falls back to the release page when the API refuses', async () => {
+  const calls = [];
+  const fake = async (url) => {
+    calls.push(url);
+    if (url.startsWith('https://api.github.com/')) return { ok: false, status: 403 };
+    return { ok: true, status: 200, url: 'https://github.com/ahmadrifat/claude-switcher/releases/tag/v0.3.0' };
+  };
+  const r = await update.check('0.2.2', fake);
+  assert.deepStrictEqual([r.latest, r.newer, r.asset.name], ['0.3.0', true, 'Claude-Switcher-Setup-0.3.0.exe']);
+  assert.strictEqual(r.asset.url, 'https://github.com/ahmadrifat/claude-switcher/releases/download/v0.3.0/Claude-Switcher-Setup-0.3.0.exe');
+  const none = await update.check('0.2.2', async u => (u.startsWith('https://api') ? { ok: false, status: 403 } : { ok: true, status: 200, url: 'https://github.com/x/releases' }));
+  assert.strictEqual(none.latest, null);
+  await assert.rejects(update.check('0.2.2', async () => ({ ok: false, status: 500 })), /500/);
+});
