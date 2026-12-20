@@ -137,3 +137,25 @@ test('a scratch record whose link vanished (data moved) is relinked to the real 
   assert.strictEqual(now.cwd, r.cwd);
   assert.strictEqual(fs.readFileSync(path.join(now.cwd, 'note.txt'), 'utf8'), 'hi');
 });
+
+test('a scratch session whose folder is gone still lands under "No folder"', () => {
+  const gone = path.join(def, 'scratch-workspaces', 'acctB-0000-long', 'orgB-0000-long', 'scratch-2026-02-02-d15b2b');
+  const slug = p => p.replace(/[^a-zA-Z0-9]/g, '-');
+  const projDir = path.join(process.env.USERPROFILE, '.claude', 'projects', slug(gone));
+  fs.mkdirSync(projDir, { recursive: true });
+  fs.writeFileSync(path.join(projDir, 'c7.jsonl'), '{}\n');
+  rec(path.join(def, 'claude-code-sessions', 'acctB', 'orgB'), '77777777-7777-7777-7777-777777777777', 'c7', { cwd: gone, title: 'Barber shop form' });
+  desktop.syncSessions(userData, A, [A, B]);
+  const c7 = JSON.parse(fs.readFileSync(path.join(targetA, 'local_77777777-7777-7777-7777-777777777777.json'), 'utf8'));
+  const own = path.join(userData, 'desktop-profiles', 'A', 'scratch-workspaces');
+  assert.ok(c7.cwd.startsWith(own + path.sep), c7.cwd);
+  assert.ok(fs.statSync(c7.cwd).isDirectory());
+  assert.ok(fs.existsSync(path.join(process.env.USERPROFILE, '.claude', 'projects', slug(c7.cwd), 'c7.jsonl'))); // resumable
+});
+
+test('scratch folders in other layouts are recognised', () => {
+  assert.deepStrictEqual(desktop.scratchParts('C:\\x\\scratch-workspaces\\acct\\org\\scratch-1'), { a: 'acct', o: 'org', name: 'scratch-1' });
+  assert.deepStrictEqual(desktop.scratchParts('C:\\x\\scratch-workspaces\\org\\s2'), { a: 'other', o: 'org', name: 's2' });
+  assert.deepStrictEqual(desktop.scratchParts('C:\\x\\scratch-workspaces\\s3'), { a: 'other', o: 'other', name: 's3' });
+  assert.strictEqual(desktop.scratchParts('D:\\proj'), null);
+});
