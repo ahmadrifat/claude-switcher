@@ -29,6 +29,7 @@
       "lib/**",
       "ui/**",
       "assets/**",
+      "!assets/*.bmp",
       "package.json"
     ],
     "extraResources": [
@@ -51,7 +52,12 @@
       "shortcutName": "Claude Switcher",
       "uninstallDisplayName": "Claude Switcher",
       "deleteAppDataOnUninstall": false,
-      "artifactName": "Claude-Switcher-Setup-${version}.exe"
+      "artifactName": "Claude-Switcher-Setup-${version}.exe",
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerSidebar": "assets/installerSidebar.bmp",
+      "uninstallerSidebar": "assets/installerSidebar.bmp",
+      "installerHeader": "assets/installerHeader.bmp"
     }
   },
   "allowScripts": {
