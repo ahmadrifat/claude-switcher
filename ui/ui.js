@@ -51,9 +51,13 @@ function ideControl(a) {
 }
 document.addEventListener('click', e => { if (ideMenuFor && !e.target.closest('.dd')) { ideMenuFor = null; renderAccounts(); } });
 
-function wrapOptions(v) {
-  const def = (S.settings && S.settings.wrapAt) || 95;
-  const vals = [50, 60, 70, 75, 80, 85, 90, 95];
+// Hand-off limit choices for one window ('Five' or 'Week') of an account.
+// An older single limit (a.wrapAt) shows in both.
+function wrapOptions(a, win) {
+  const def = (S.settings && S.settings[`wrapAt${win}`]) || 95;
+  const v = a[`wrapAt${win}`] ?? a.wrapAt ?? null;
+  const vals = [30, 40, 50, 60, 70, 75, 80, 85, 90, 95, 98];
+  if (v != null && !vals.includes(v)) vals.push(v), vals.sort((x, y) => x - y);
   return `<option value="">Default (${def}%)</option>` + vals.map(n => `<option value="${n}" ${v === n ? 'selected' : ''}>${n}%</option>`).join('');
 }
 
@@ -86,7 +90,9 @@ function renderAccounts() {
         ${signInControls(a)}
       </div>
       <div class="actions opts">
-        <label title="Start handing off when 5-hour or weekly usage reaches this. Default is set in Settings › When to hand off." style="margin:0">Hand off at <select data-field="wrapAt">${wrapOptions(a.wrapAt)}</select></label>
+        <span class="handoff" title="Start handing off when this account's usage reaches these. Defaults are set in Settings › When to hand off.">Hand off at
+          <label style="margin:0">5-hour <select data-field="wrapAtFive">${wrapOptions(a, 'Five')}</select></label>
+          <label style="margin:0">weekly <select data-field="wrapAtWeek">${wrapOptions(a, 'Week')}</select></label></span>
         <label title="Lower is tried first; empty = by score" style="margin:0">Order <input data-field="tier" type="number" min="1" max="9" value="${a.tier ?? ''}"></label>
         <label style="margin:0" title="Untick to leave this account out of switching"><input data-field="disabled" type="checkbox" ${a.disabled ? '' : 'checked'}> Use</label>
         <span class="spacer"></span>
@@ -145,7 +151,7 @@ modeInfo('#t-mode', '#t-mode-info');
 
 function renderSettings() {
   const s = S.settings;
-  for (const k of ['wrapAt', 'wrapMinutesLeft', 'excludeAt', 'pollMin']) { const el = $(`#s-${k}`); if (document.activeElement !== el) el.value = s[k]; }
+  for (const k of ['wrapAtFive', 'wrapAtWeek', 'wrapMinutesLeft', 'excludeAt', 'pollMin']) { const el = $(`#s-${k}`); if (document.activeElement !== el) el.value = s[k]; }
   for (const k of ['autoContinue', 'autoOpenDesktop', 'keepAwake']) $(`#s-${k}`).checked = !!s[k];
   if (document.activeElement !== $('#s-defaultMode')) $('#s-defaultMode').value = s.defaultMode;
   settingsModeInfo();
@@ -310,7 +316,7 @@ $('#accounts').addEventListener('click', async e => {
     if (r && !r.ok && r.reason) alert(r.reason); else if (r && r.message) alert(r.message);
     return;
   }
-  if (act === 'desktop') sw.call('desktop:open', id);
+  if (act === 'desktop') { const r = await sw.call('desktop:open', id); if (r && !r.ok && r.reason) alert(r.reason); }
   else if (act === 'signin') sw.call('account:signIn', id);
   else if (act === 'code') { b.textContent = 'Signing in… (see browser)'; await sw.call('account:codeSignIn', id); }
   else if (act === 'wrap') { const r = await sw.call('account:wrapUp', id, !a.forced); if (r && !r.ok) alert(r.reason); }
@@ -319,14 +325,20 @@ $('#accounts').addEventListener('click', async e => {
 $('#accounts').addEventListener('change', e => {
   const f = e.target.dataset.field; if (!f) return;
   const id = e.target.closest('.card').dataset.id;
-  const v = f === 'disabled' ? !e.target.checked : (f === 'tier' || f === 'wrapAt') ? (e.target.value ? Number(e.target.value) : null) : e.target.value;
+  const num = el => (el.value ? Number(el.value) : null);
+  if (f === 'wrapAtFive' || f === 'wrapAtWeek') {
+    // Save both windows as shown, replacing an older single limit.
+    const card = e.target.closest('.card');
+    return sw.call('account:update', id, { wrapAtFive: num(card.querySelector('[data-field=wrapAtFive]')), wrapAtWeek: num(card.querySelector('[data-field=wrapAtWeek]')), wrapAt: null });
+  }
+  const v = f === 'disabled' ? !e.target.checked : f === 'tier' ? num(e.target) : e.target.value;
   sw.call('account:update', id, { [f]: v });
 });
 
 $('#tasks').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]'); if (!b) return;
   const id = b.closest('.task').dataset.id, act = b.dataset.act;
-  if (act === 'desktop') return sw.call('task:openDesktop', id);
+  if (act === 'desktop') return sw.call('task:openDesktop', id).then(r => { if (r && !r.ok && r.reason) alert(r.reason); });
   if (act === 'log') { openLogs.has(id) ? openLogs.delete(id) : openLogs.add(id); renderTasks(); }
   else if (act === 'remove') { if (confirm('Delete this task from the list? The session and its files stay.')) sw.call('task:remove', id); }
   else sw.call(`task:${act}`, id);

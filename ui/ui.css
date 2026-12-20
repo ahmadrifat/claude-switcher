@@ -125,3 +125,4 @@ button.link.signed:hover { text-decoration: underline; }
 #ides-panel .view-head { margin-bottom: 4px; }
 .actions.opts { margin-top: 8px; gap: 14px; }
 .actions label input[type=checkbox] { width: auto; margin: 0; }
+.handoff { display: inline-flex; align-items: center; gap: 10px; color: var(--mute); font-size: 12.5px; }

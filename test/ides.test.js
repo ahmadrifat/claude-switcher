@@ -83,3 +83,21 @@ test('an account can have its own hand-off limit', () => {
   assert.strictEqual(r.find(x => x.account.id === 'a').eligible, false); // within 5 points of its limit
   assert.strictEqual(r.find(x => x.account.id === 'b').eligible, true);
 });
+
+test('5-hour and weekly hand-off limits are separate', () => {
+  const now = Date.now();
+  // Defaults per window.
+  assert.strictEqual(picker.needsWrapUp({ fiveHour: 82, sevenDay: 10 }, now, { wrapAtFive: 80, wrapAtWeek: 95 }).wrap, true);
+  assert.strictEqual(picker.needsWrapUp({ fiveHour: 10, sevenDay: 82 }, now, { wrapAtFive: 80, wrapAtWeek: 95 }).wrap, false);
+  assert.match(picker.needsWrapUp({ fiveHour: 10, sevenDay: 96 }, now, { wrapAtFive: 80, wrapAtWeek: 95 }).reason, /weekly/);
+  // An account's own limits override per window.
+  const acct = { wrapAtFive: 98, wrapAtWeek: 60 };
+  assert.strictEqual(picker.needsWrapUp({ fiveHour: 90, sevenDay: 10 }, now, {}, acct).wrap, false);
+  assert.strictEqual(picker.needsWrapUp({ fiveHour: 10, sevenDay: 61 }, now, {}, acct).wrap, true);
+  // An older single wrapAt still counts for both windows.
+  assert.strictEqual(picker.needsWrapUp({ fiveHour: 10, sevenDay: 72 }, now, { wrapAt: 70 }).wrap, true);
+  // Not picked within 5 points of its own weekly limit.
+  const usage = { a: { fiveHour: 10, sevenDay: 56, updatedAt: now } };
+  assert.strictEqual(picker.rank([{ id: 'a', wrapAtWeek: 60 }], usage, { now })[0].eligible, false);
+  assert.strictEqual(picker.rank([{ id: 'a', wrapAtFive: 60 }], usage, { now })[0].eligible, true);
+});

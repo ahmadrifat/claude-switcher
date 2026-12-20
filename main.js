@@ -17,12 +17,17 @@ const claudehome = require('./lib/claudehome');
 const projects = require('./lib/projects');
 const updater = require('./lib/update');
 const ides = require('./lib/ides');
+const { forceForeground } = require('./lib/foreground');
 
-// Windows can't start programs (claude.exe, PowerShell) without a PATH; if
-// the system's PATH is missing, fall back to the Windows folders.
-if (process.platform === 'win32' && !process.env.PATH) {
-  const root = process.env.SystemRoot || 'C:\\Windows';
-  process.env.PATH = [`${root}\\System32`, root, `${root}\\System32\\Wbem`, `${root}\\System32\\WindowsPowerShell\\v1.0`].join(';');
+// The switcher starts PowerShell, claude.exe and the desktop app; Windows
+// finds them through PATH. If PATH is missing or lacks the Windows folders
+// (a broken system PATH), add those folders so it keeps working.
+if (process.platform === 'win32') {
+  const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+  const need = [`${root}\\System32`, root, `${root}\\System32\\Wbem`, `${root}\\System32\\WindowsPowerShell\\v1.0`];
+  const have = (process.env.PATH || '').split(';').filter(Boolean);
+  const missing = need.filter(n => !have.some(h => h.replace(/\\+$/, '').toLowerCase() === n.toLowerCase()));
+  if (missing.length) process.env.PATH = [...missing, ...have].join(';');
 }
 // A program that fails to start can leave a broken pipe behind (ENOTCONN,
 // EPIPE); that must not take the whole switcher down with an error box.
@@ -50,7 +55,7 @@ const UD = () => app.getPath('userData');
 const PLUGIN_SRC = app.isPackaged ? path.join(process.resourcesPath, 'plugin-marketplace') : path.join(__dirname, 'plugin-marketplace');
 const HOOK_SCRIPTS = path.join(PLUGIN_SRC, 'account-handoff', 'scripts');
 const DEFAULT_SETTINGS = {
-  wrapAt: 95, wrapMinutesLeft: 10, excludeAt: 90, pollMin: 3,
+  wrapAtFive: 95, wrapAtWeek: 95, wrapMinutesLeft: 10, excludeAt: 90, pollMin: 3,
   autoContinue: true,   // a desktop/terminal session that hands off continues in the background
   autoOpenDesktop: true, // ...and the desktop app opens as the new account
   keepAwake: true,
@@ -64,8 +69,13 @@ let mainAccountId = null;          // account signed in to the app's normal wind
 const lastUsed = {};               // id -> ms
 let blocker = null;
 const partition = id => `persist:acct-${id}`;
-const settings = () => ({ ...DEFAULT_SETTINGS, ...(store.data.switcher || {}) });
-const opts = () => { const s = settings(); return { wrapAt: s.wrapAt, wrapMinutesLeft: s.wrapMinutesLeft, excludeAt: s.excludeAt }; };
+// An older single "Wrap up at" (wrapAt) becomes both the 5-hour and the weekly limit.
+const settings = () => {
+  const saved = store.data.switcher || {};
+  const { wrapAt, ...rest } = { ...DEFAULT_SETTINGS, ...saved };
+  return { ...rest, wrapAtFive: saved.wrapAtFive ?? wrapAt ?? DEFAULT_SETTINGS.wrapAtFive, wrapAtWeek: saved.wrapAtWeek ?? wrapAt ?? DEFAULT_SETTINGS.wrapAtWeek };
+};
+const opts = () => { const s = settings(); return { wrapAtFive: s.wrapAtFive, wrapAtWeek: s.wrapAtWeek, wrapMinutesLeft: s.wrapMinutesLeft, excludeAt: s.excludeAt }; };
 const stateFile = () => path.join(UD(), 'switch-state.json');
 const label = a => a.email || a.label;
 
@@ -301,7 +311,14 @@ function showWindow() {
     if (win.isMinimized()) win.restore();
     win.setAlwaysOnTop(true);
     win.show(); win.focus(); app.focus({ steal: true });
-    setTimeout(() => { if (!win.isDestroyed()) win.setAlwaysOnTop(false); }, 300);
+    // When another app has just been used (a VS Code window that started us
+    // through the extension, say), Windows still refuses: ask it the way it
+    // lets through (lib/foreground.js).
+    setTimeout(() => {
+      if (win.isDestroyed()) return;
+      if (!win.isFocused()) forceForeground(win.getNativeWindowHandle());
+      setTimeout(() => { if (!win.isDestroyed()) win.setAlwaysOnTop(false); }, 1500);
+    }, 150);
     return;
   }
   win = new BrowserWindow({
@@ -692,13 +709,13 @@ function setupIpc() {
     return r;
   });
   ipcMain.handle('account:update', (_e, id, patch) => {
-    const allowed = ['label', 'planWeight', 'tier', 'disabled', 'wrapAt'];
+    const allowed = ['label', 'planWeight', 'tier', 'disabled', 'wrapAt', 'wrapAtFive', 'wrapAtWeek'];
     const clean = Object.fromEntries(Object.entries(patch || {}).filter(([k]) => allowed.includes(k)));
     store.update(id, clean); syncState(); broadcast();
   });
   ipcMain.handle('account:remove', (_e, id) => removeAccount(id));
   ipcMain.handle('account:wrapUp', (_e, id, on) => setWrapUp(id, on));
-  ipcMain.handle('desktop:open', (_e, id) => openDesktop(store.get(id)));
+  ipcMain.handle('desktop:open', (_e, id) => openDesktop(store.get(id)).catch(e => ({ ok: false, reason: e.message })));
   ipcMain.handle('desktop:close', (_e, id) => desktop.close(UD(), store.get(id)).then(() => setTimeout(pollDesktop, 3000)));
   ipcMain.handle('terminal:open', (_e, id, cwd, sessionId) => { const a = store.get(id); prepare(a); claude.launch(UD(), a, { cwd, mode: sessionId ? 'resume' : 'new', sessionId }); });
   ipcMain.handle('usage:refresh', () => refreshAll(true));
@@ -707,7 +724,7 @@ function setupIpc() {
   ipcMain.handle('task:restart', (_e, id) => runner.start(id));
   ipcMain.handle('task:remove', (_e, id) => runner.remove(id));
   ipcMain.handle('task:report', (_e, id) => shell.openPath(runner.reportPath(id)));
-  ipcMain.handle('task:openDesktop', (_e, id, mode) => { const t = runner.get(id); const a = t && store.get(t.accountId); if (a) return openDesktop(a); });
+  ipcMain.handle('task:openDesktop', (_e, id, mode) => { const t = runner.get(id); const a = t && store.get(t.accountId); if (a) return openDesktop(a).catch(e => ({ ok: false, reason: e.message })); });
   ipcMain.handle('task:terminal', (_e, id) => { const t = runner.get(id); const a = t && store.get(t.accountId || store.accounts[0].id); if (a && t.sessionId) { prepare(a); claude.launch(UD(), a, { cwd: t.cwd, mode: 'resume', sessionId: t.sessionId }); } });
   ipcMain.handle('pickFolder', async () => { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] }); return r.canceled ? null : r.filePaths[0]; });
   ipcMain.handle('settings:set', (_e, patch) => { store.data.switcher = { ...settings(), ...patch }; store.save(); syncState(); broadcast(); });
