@@ -41,9 +41,12 @@ conversation(projAB, 'sess-b1', 'Other');
 conversation(path.join(tmp, 'Claude-Data', 'scratch-workspaces', 'acc', 'org', 'scratch-2026-01-01-abcdef'), 'sess-s1', 'Scratch');
 
 test('projects are grouped by folder, newest first, scratch last', () => {
+  // A scratch folder named differently by another app version is still "No folder".
+  conversation(path.join(tmp, 'Claude-Data', 'scratch-workspaces', 'acc', 'org', 'quiet-river'), 'sess-s2', 'Other scratch');
   const l = projects.list();
   assert.deepStrictEqual(l.map(p => p.name).sort(), ['Alpha', 'Alpha Beta', 'No folder'].sort());
   assert.strictEqual(l[l.length - 1].name, 'No folder');
+  assert.strictEqual(l[l.length - 1].sessions.length, 2);
   const a = l.find(p => p.name === 'Alpha');
   assert.strictEqual(a.sessions.length, 2);
   assert.ok(a.sessions.some(s => s.title === 'First chat'));
